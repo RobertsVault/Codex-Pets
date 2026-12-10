@@ -1,0 +1,7 @@
+BG='#fff8ef'
+CARD='#fffdf9'
+INK='#65483d'
+MUTED='#8a7468'
+ACCENT='#d77e62'
+HOVER='#f7dfcd'
+LINE='#ead8c6'

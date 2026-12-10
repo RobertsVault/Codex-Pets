@@ -2,9 +2,7 @@
 from dataclasses import dataclass
 import time
 
-HOLD = {'idle': 0, 'coding': 8, 'waiting': 8, 'review': 10, 'celebrate': 10,
-        'failed': 10, 'petting': 5, 'eating': 5, 'ball': 6, 'begging': 5,
-        'roll': 5, 'run': 6, 'trot': 6, 'sniff': 5, 'sleep': 10, 'curious': 5}
+from actions import HOLD
 ALIASES = {'work':'coding','working':'coding','running':'coding','think':'curious',
            'thinking':'curious','done':'celebrate','success':'celebrate','rest':'sleep',
            'error':'failed','approval':'waiting'}
@@ -27,7 +25,8 @@ class StateEngine:
     def task(self, key, state):
         state = ALIASES.get(state, state)
         if state not in HOLD: raise ValueError(state)
-        self.tasks[key] = (state, self.clock())
+        if state=='idle':self.tasks.pop(key,None)
+        else:self.tasks[key] = (state, self.clock())
 
     def interact(self, state, seconds=None):
         state = ALIASES.get(state, state)
@@ -40,7 +39,11 @@ class StateEngine:
         self.display = Display()
         self.last_task = None
 
+    def prune(self):
+        now=self.clock()
+        self.tasks={k:v for k,v in self.tasks.items() if v[0] in ('coding','waiting') or now<v[1]+HOLD[v[0]]}
     def update(self):
+        self.prune()
         now = self.clock()
         active = [(key,state,stamp) for key,(state,stamp) in self.tasks.items()
                   if self.follow and state in ('coding','waiting')]

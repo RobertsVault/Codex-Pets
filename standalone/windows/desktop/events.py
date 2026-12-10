@@ -9,14 +9,18 @@ import math
 import re
 
 def data_dir():
-    return Path(os.environ.get('CODEX_PETS_DATA',str(Path(os.environ.get('LOCALAPPDATA',str(Path.home()/'.local/share')))/'CodexPets')))
+    import context
+    return context.current.data
 
-def write_event(state, session='manual', turn=''):
+def write_event(state, session='manual', turn='', lifecycle=None, generation=None):
     folder=data_dir()/'events'
     folder.mkdir(parents=True,exist_ok=True)
     event={'id':uuid.uuid4().hex,'state':state,'task':hashlib.sha256((session+'|'+turn).encode()).hexdigest()[:24],
            'session':hashlib.sha256(session.encode()).hexdigest()[:24], 'at':time.time()}
-    target=folder/(str(time.time_ns())+'-'+event['id']+'.json')
+    event['order']=time.time_ns()
+    if lifecycle is not None:event['lifecycle']=lifecycle
+    if generation:event['generation']=hashlib.sha256(str(generation).encode()).hexdigest()[:24]
+    target=folder/(str(event['order'])+'-'+event['id']+'.json')
     temporary=target.with_suffix('.tmp')
     temporary.write_text(json.dumps(event),encoding='utf-8')
     os.replace(temporary,target)
@@ -46,4 +50,15 @@ class EventReader:
                     if isinstance(value.get('task'),str): result.append(value)
                 self.seen.add(path.name)
             except (OSError,ValueError,TypeError,RecursionError): pass
-        return sorted(result,key=lambda x:(x['at'],x['id']))
+            finally:self.seen.add(path.name)
+        paths=[]
+        for path in self.folder.glob('*.json'):
+            try:paths.append((path.stat().st_mtime,path))
+            except FileNotFoundError:pass
+        paths.sort(key=lambda item:item[0],reverse=True)
+        for i,(stamp,path) in enumerate(paths):
+            if path.name in self.seen and (i>=4096 or time.time()-stamp>7*86400):
+                try:path.unlink()
+                except OSError:pass
+        self.seen.intersection_update(p.name for p in self.folder.glob('*.json'))
+        return sorted(result,key=lambda x:(x['at'],x.get('order',0) if isinstance(x.get('order',0),int) else 0,x['id']))

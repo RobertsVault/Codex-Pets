@@ -1,50 +1,61 @@
-"""Desktop application and optional task integration settings."""
-import argparse
-import logging
-import os
+"""Single CLI/bootstrap for source and frozen entry points."""
+import argparse,logging,sys
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
-import sys
+import context
 
-VERSION='1.1.0'
-
-def main():
-    parser=argparse.ArgumentParser(description='Codex Pets desktop companion')
-    parser.add_argument('--pet',choices=('doubao','mikan'),default='doubao')
-    parser.add_argument('--language',choices=('zh','en'))
-    parser.add_argument('--configure-hooks',choices=('enable','disable'))
-    parser.add_argument('--home',type=Path)
-    parser.add_argument('--quiet',action='store_true')
-    args=parser.parse_args()
-    from events import data_dir
-    data_dir().mkdir(parents=True,exist_ok=True)
-    logging.basicConfig(filename=str(data_dir()/'application.error.log'),level=logging.ERROR,encoding='utf-8')
+def main(argv=None):
+    values=list(sys.argv[1:] if argv is None else argv)
+    p=argparse.ArgumentParser(description='Codex Pets')
+    p.add_argument('--launcher',action='store_true');p.add_argument('--ready-event',help=argparse.SUPPRESS)
+    p.add_argument('--host',choices=('codex','workbuddy'),default='codex')
+    p.add_argument('--pet',choices=('doubao','mikan'),default='doubao');p.add_argument('--language',choices=('zh','zh-TW','en'))
+    p.add_argument('--set-language',choices=('zh','zh-TW','en'))
+    p.add_argument('--configure-skills',choices=('enable','disable'))
+    p.add_argument('--configure-hooks',choices=('enable','disable'));p.add_argument('--home',type=Path);p.add_argument('--quiet',action='store_true')
+    p.add_argument('--control-request',type=Path,help=argparse.SUPPRESS)
+    p.add_argument('--control-result',type=Path,help=argparse.SUPPRESS)
+    args=p.parse_args(values);context.configure(args.host)
+    if args.control_request:
+        if not args.control_result:p.error('Control result path is required')
+        from skill_control import run
+        return run(args.control_request,args.control_result)
+    folder=context.current.data;folder.mkdir(parents=True,exist_ok=True)
+    logger=logging.getLogger()
+    if not logger.handlers:
+        logger.addHandler(RotatingFileHandler(folder/'application.error.log',maxBytes=524288,backupCount=3,encoding='utf-8'));logger.setLevel(logging.ERROR)
     try:
+        if args.set_language:
+            from launch_state import save_language
+            save_language(args.set_language);return 0
+        if args.configure_skills:
+            from skill_deployment import configure
+            configure(args.home or context.current.home,args.configure_skills=='disable');return 0
+        from display import enable_dpi
+        enable_dpi()
+        if args.launcher or (not args.configure_hooks and '--host' not in values and '--pet' not in values):
+            from launcher import main as show
+            return show(force=args.launcher,language=args.language)
+        if not args.configure_hooks and args.host not in context.installed_hosts():raise ValueError('This adapter was not selected during installation')
         if args.configure_hooks:
             from setup_hooks import configure
-            home=args.home or Path(os.environ.get('CODEX_HOME',str(Path.home()/'.codex')))
-            configure(home,remove=args.configure_hooks=='disable')
+            configure(args.home or context.current.home,args.configure_hooks=='disable')
             if not args.quiet:
                 import tkinter as tk
                 from tkinter import messagebox
                 root=tk.Tk();root.withdraw()
-                zh=args.language!='en'
-                if args.configure_hooks=='enable':
-                    message=('已配置任务跟随。请重启或恢复 Codex，并审阅、信任新增 hooks 后使用。' if zh else 'Task integration configured. Restart/resume Codex and review/trust the added hooks before use.')
-                else:
-                    message=('已移除此安装目录的任务跟随配置。' if zh else 'Task integration for this installation has been removed.')
-                messagebox.showinfo('Codex Pets',message,parent=root);root.destroy()
+                from i18n import tr
+                from launch_state import language
+                messagebox.showinfo('Codex Pets',tr(args.language or language(),'hooks_updated'),parent=root);root.destroy()
             return 0
-        from companion import main as companion_main
-        sys.argv=[sys.argv[0],'--pet',args.pet]+(['--language',args.language] if args.language else [])
-        companion_main()
-        return 0
+        from companion import main as run
+        return run(args.pet,args.language,args.ready_event)
     except Exception:
         logging.exception('Application operation failed')
         if not args.quiet:
             import ctypes
-            ctypes.windll.user32.MessageBoxW(None,
-                '无法启动或完成配置，请查看本机 CodexPets 数据目录中的错误日志。\nUnable to start or configure the application. See the local CodexPets error log.',
-                'Codex Pets',0x10)
+            from i18n import tr
+            from launch_state import language
+            ctypes.windll.user32.MessageBoxW(None,tr(args.language or language(),'operation_failed'),'Codex Pets',0x10)
         return 1
-
 if __name__=='__main__':raise SystemExit(main())

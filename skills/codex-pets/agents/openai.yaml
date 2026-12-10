@@ -1,0 +1,5 @@
+interface:
+  display_name: "Codex Pets"
+  short_description: "召唤豆包橘宝并互动聊天 / Summon, play and chat with pets"
+policy:
+  allow_implicit_invocation: true

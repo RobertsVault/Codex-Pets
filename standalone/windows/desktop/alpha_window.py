@@ -1,10 +1,11 @@
 """Per-pixel alpha composition for Windows; never blend sprites against a key color."""
 import ctypes as C
 from ctypes import wintypes as W
-from io import BytesIO
+from collections import OrderedDict
 from pathlib import Path
 import os
 from PIL import Image, ImageChops, ImageDraw, ImageFont
+from layout import metrics
 
 FONT_ASSETS=Path(__file__).resolve().parent/'assets/fonts'
 
@@ -50,16 +51,20 @@ class HEADER(C.Structure):
 
 
 class AlphaWindow:
-    def __init__(self, root, scale=2.0):
+    def __init__(self, root, scale=1.0, ui_scale=1.0):
         self.root = root
-        self.cache = {}
+        self.cache = OrderedDict()
+        self.cache_bytes = 0
+        self.cache_limit = 32*1024*1024
         self.fonts = {}
         self.last_frame = None
+        self.has_presented = False
         self.last_args = None
         self.user = C.WinDLL('user32', use_last_error=True)
         self.gdi = C.WinDLL('gdi32', use_last_error=True)
         self.user.GetAncestor.argtypes = [W.HWND, W.UINT]
         self.user.GetAncestor.restype = W.HWND
+        self.user.GetWindowRect.argtypes = [W.HWND, C.POINTER(W.RECT)]
         self.user.GetWindowLongW.argtypes = [W.HWND, C.c_int]
         self.user.SetWindowLongW.argtypes = [W.HWND, C.c_int, W.LONG]
         self.user.GetDC.argtypes = [W.HWND]
@@ -84,12 +89,12 @@ class AlphaWindow:
         self.screen = self.user.GetDC(None)
         self.dc = self.gdi.CreateCompatibleDC(self.screen)
         self.bitmap = None
-        self.set_scale(scale)
+        self.set_scale(scale,ui_scale)
 
-    def set_scale(self, scale):
-        if scale not in (1, 1.5, 2):
+    def set_scale(self, scale, ui_scale=1.0):
+        if not isinstance(scale,(int,float)) or not 0.25 <= scale <= 12:
             raise ValueError('Unsupported display scale')
-        width, height = round(340 * scale), round(350 * scale)
+        width,height=metrics(scale,ui_scale)['size']
         header = HEADER(C.sizeof(HEADER), width, -height, 1, 32)
         bits = C.c_void_p()
         bitmap = self.gdi.CreateDIBSection(self.screen, C.byref(header), 0,
@@ -104,7 +109,7 @@ class AlphaWindow:
         self.bitmap = bitmap
         self.bits = bits
         self.scale, self.width, self.height = scale, width, height
-        self.cache.clear()
+        self.ui_scale=ui_scale
 
     def font(self, size, bold=False):
         key = (size, bold)
@@ -115,43 +120,48 @@ class AlphaWindow:
             self.fonts[key] = ImageFont.truetype(str(file), size)
         return self.fonts[key]
 
-    def compose(self, photo, y, title, detail, bubble):
-        key = str(photo)
+    def compose(self, photo, y, title, detail):
+        key=(photo.info['frame_key'],round(self.scale,6))
         if key not in self.cache:
-            png = self.root.tk.call(key, 'data', '-format', 'png')
-            sprite = clean_sprite(Image.open(BytesIO(png)))
-            if self.scale != 1:
-                sprite = sprite.resize((round(sprite.width * self.scale), round(sprite.height * self.scale)), Image.Resampling.LANCZOS)
-            self.cache[key] = sprite
+            sprite=clean_sprite(photo)
+            if self.scale!=1:
+                sprite=sprite.resize((round(sprite.width*self.scale),round(sprite.height*self.scale)),Image.Resampling.LANCZOS)
+            self.cache[key]=sprite;self.cache_bytes+=sprite.width*sprite.height*4
+            while self.cache_bytes>self.cache_limit and len(self.cache)>1:
+                _,old=self.cache.popitem(last=False);self.cache_bytes-=old.width*old.height*4
+        self.cache.move_to_end(key)
         scale = self.scale
         frame = Image.new('RGBA', (self.width, self.height))
         sprite = self.cache[key]
-        frame.alpha_composite(sprite, (round(170 * scale) - sprite.width // 2, round(y * scale) - sprite.height // 2))
+        frame.alpha_composite(sprite, (self.width//2 - sprite.width // 2, round(y * scale) - sprite.height // 2))
         draw = ImageDraw.Draw(frame)
         # Both text areas have fully transparent backgrounds.
-        for text, cy, size, bold in ((title, 305, 16, True), (detail, 330, 12, False), (bubble, 32, 14, True)):
+        layout=metrics(self.scale,self.ui_scale)
+        for text, cy, size, bold in ((title,layout['title_y'],16,True),(detail,layout['detail_y'],12,False)):
             if text:
-                size = round(size * scale)
-                while size > round(9 * scale) and draw.textlength(text, font=self.font(size, bold)) > 320 * scale:
+                size = round(size * self.ui_scale)
+                while size > round(9 * self.ui_scale) and draw.textlength(text, font=self.font(size, bold)) > self.width-24*self.ui_scale:
                     size -= 1
-                draw.text((170 * scale, cy * scale), text, font=self.font(size, bold), anchor='mm', fill='#543c30')
+                draw.text((self.width/2,cy),text,font=self.font(size,bold),anchor='mm',fill='#543c30')
         self.last_frame = frame
         return frame
 
-    def present(self, photo, y, title, detail, bubble):
-        self.last_args = (photo, y, title, detail, bubble)
-        frame = self.compose(photo, y, title, detail, bubble)
-        if not self.root.winfo_viewable():
-            return
+    def present(self, photo, y, title, detail):
+        self.last_args = (photo, y, title, detail)
+        frame = self.compose(photo, y, title, detail)
         raw = premultiplied_bgra(frame)
         C.memmove(self.bits, raw, len(raw))
-        position = W.POINT(self.root.winfo_x(), self.root.winfo_y())
+        rectangle = W.RECT()
+        if not self.user.GetWindowRect(self.hwnd, C.byref(rectangle)):
+            raise C.WinError(C.get_last_error())
+        position = W.POINT(rectangle.left, rectangle.top)
         origin = W.POINT(0, 0)
         size = SIZE(self.width, self.height)
         blend = BLEND(0, 0, 255, 1)
         if not self.user.UpdateLayeredWindow(self.hwnd, self.screen, C.byref(position),
                 C.byref(size), self.dc, C.byref(origin), 0, C.byref(blend), 2):
             raise C.WinError(C.get_last_error())
+        self.has_presented = True
 
     def close(self):
         self.gdi.SelectObject(self.dc, self.old)

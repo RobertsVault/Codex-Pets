@@ -12,3 +12,15 @@ hooks.json
 hooks.json.backup-*
 build/
 dist/
+
+venv/
+work/
+private/
+reports/
+test-results/
+.env
+.env.*
+
+runtime.local.json
+control.key
+conversations/
