@@ -2,7 +2,16 @@
 
 原生 Codex 宠物与 Windows 桌面伙伴，支持 Codex／WorkBuddy。 / Native Codex pets and a Windows companion for Codex / WorkBuddy.
 
-![Pet preview](media/animations.gif)
+### 动画 / Animations
+
+| 宠物 / Pet | 工作与休息 / Tasks and rest | 互动 / Interactions |
+| --- | --- | --- |
+| 橘宝 Mikan | ![Mikan tasks](media/mikan-tasks.gif) | ![Mikan interactions](media/mikan-interactions.gif) |
+| 豆包 Doubao | ![Doubao tasks](media/doubao-tasks.gif) | ![Doubao interactions](media/doubao-interactions.gif) |
+
+上述细致动画展示独立版表现。原生版按客户端固定帧表播放，动作集合与持续时间有所不同。
+
+Detailed animation previews show the standalone edition. Native playback follows the client's fixed frame table and has a different action set and timing.
 
 | 下载 / Download | 要求 / Requirements |
 | --- | --- |
